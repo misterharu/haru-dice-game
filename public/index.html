@@ -1,0 +1,1138 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>🎲 하루 주사위 게임</title>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <style>
+    /* ===== 전역 변수 & 리셋 ===== */
+    :root {
+      --gold:    #f0a500;
+      --pink:    #e91e8c;
+      --cyan:    #00d4ff;
+      --green:   #00ff88;
+      --red:     #ff4466;
+      --bg:      #080818;
+      --bg2:     #10102a;
+      --card:    #16163a;
+      --card2:   #1e1e4a;
+      --border:  rgba(240,165,0,0.25);
+      --text:    #ffffff;
+      --dim:     #7777aa;
+      --r: 12px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; }
+    body {
+      font-family: 'Segoe UI', 'Apple SD Gothic Neo', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+    }
+
+    /* ===== 배경 별빛 ===== */
+    #stars { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+    .star {
+      position: absolute; background: white; border-radius: 50%;
+      animation: twinkle var(--d, 3s) var(--delay, 0s) infinite alternate;
+    }
+    @keyframes twinkle { from { opacity: 0.1; } to { opacity: 0.8; } }
+
+    /* ===== 공통 레이아웃 ===== */
+    .screen {
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      width: 100%; height: 100%; padding: 20px;
+      position: relative; z-index: 10;
+    }
+    .screen.active { display: flex; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      padding: 28px;
+      width: 100%; max-width: 480px;
+      box-shadow: 0 0 40px rgba(240,165,0,0.08);
+    }
+
+    /* ===== 타이틀 ===== */
+    .game-title {
+      font-size: clamp(2rem, 8vw, 3.5rem);
+      font-weight: 900;
+      text-align: center;
+      margin-bottom: 8px;
+      background: linear-gradient(135deg, var(--gold), var(--pink), var(--cyan));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 0 20px rgba(240,165,0,0.6));
+      animation: titlePulse 3s ease-in-out infinite;
+    }
+    @keyframes titlePulse {
+      0%,100% { filter: drop-shadow(0 0 20px rgba(240,165,0,0.6)); }
+      50%      { filter: drop-shadow(0 0 35px rgba(233,30,140,0.8)); }
+    }
+    .subtitle {
+      text-align: center; color: var(--dim); font-size: 0.9rem; margin-bottom: 32px;
+    }
+
+    /* ===== 입력 ===== */
+    input[type="text"] {
+      width: 100%; padding: 14px 18px;
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 1rem;
+      outline: none; transition: border-color 0.2s, box-shadow 0.2s;
+      margin-bottom: 12px;
+    }
+    input[type="text"]:focus {
+      border-color: var(--gold);
+      box-shadow: 0 0 12px rgba(240,165,0,0.3);
+    }
+    input[type="text"]::placeholder { color: var(--dim); }
+    input[type="text"].code-input {
+      font-size: 2rem; font-weight: 900; text-align: center;
+      letter-spacing: 0.4em; text-transform: uppercase;
+    }
+
+    /* ===== 버튼 ===== */
+    .btn {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; padding: 14px 20px;
+      border: none; border-radius: 8px;
+      font-size: 1rem; font-weight: 700; cursor: pointer;
+      transition: all 0.2s; text-decoration: none;
+      margin-bottom: 10px; min-height: 50px;
+    }
+    .btn:last-child { margin-bottom: 0; }
+    .btn-gold {
+      background: linear-gradient(135deg, var(--gold), #d4820a);
+      color: #000;
+      box-shadow: 0 4px 20px rgba(240,165,0,0.4);
+    }
+    .btn-gold:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 6px 28px rgba(240,165,0,0.6); }
+    .btn-pink {
+      background: linear-gradient(135deg, var(--pink), #c0136e);
+      color: #fff;
+      box-shadow: 0 4px 20px rgba(233,30,140,0.35);
+    }
+    .btn-pink:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 6px 28px rgba(233,30,140,0.55); }
+    .btn-cyan {
+      background: linear-gradient(135deg, var(--cyan), #0099bb);
+      color: #000;
+      box-shadow: 0 4px 20px rgba(0,212,255,0.35);
+    }
+    .btn-cyan:hover:not(:disabled) { transform: translateY(-2px); }
+    .btn-ghost {
+      background: transparent; border: 1px solid var(--border); color: var(--dim);
+    }
+    .btn-ghost:hover { border-color: var(--gold); color: var(--gold); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; }
+    .btn-row { display: flex; gap: 10px; width: 100%; }
+    .btn-row .btn { margin-bottom: 0; }
+
+    /* ===== 세팅 토글 ===== */
+    .setting-group { margin-bottom: 20px; }
+    .setting-label { font-size: 0.85rem; color: var(--dim); margin-bottom: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+    .toggle-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .toggle-btn {
+      flex: 1; min-width: 48px; padding: 10px 8px;
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--dim); font-weight: 700;
+      cursor: pointer; text-align: center; transition: all 0.2s; font-size: 0.9rem;
+    }
+    .toggle-btn.active {
+      background: var(--gold); border-color: var(--gold);
+      color: #000; box-shadow: 0 0 12px rgba(240,165,0,0.4);
+    }
+
+    /* ===== 로비 화면 ===== */
+    .room-code-display {
+      background: var(--bg2); border: 2px solid var(--gold);
+      border-radius: 10px; padding: 18px;
+      text-align: center; margin-bottom: 20px;
+      cursor: pointer; transition: all 0.2s;
+    }
+    .room-code-display:hover { box-shadow: 0 0 20px rgba(240,165,0,0.3); }
+    .room-code-label { font-size: 0.75rem; color: var(--gold); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 6px; }
+    .room-code-value { font-size: 3rem; font-weight: 900; letter-spacing: 0.3em; color: var(--gold); line-height: 1; }
+    .room-code-hint { font-size: 0.75rem; color: var(--dim); margin-top: 6px; }
+
+    .player-list { list-style: none; margin-bottom: 20px; }
+    .player-item {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px; background: var(--bg2);
+      border: 1px solid var(--border); border-radius: 8px;
+      margin-bottom: 8px; animation: slideIn 0.3s ease;
+    }
+    @keyframes slideIn { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: translateX(0); } }
+    .player-avatar {
+      width: 36px; height: 36px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 900; font-size: 0.9rem; flex-shrink: 0;
+    }
+    .player-name-text { flex: 1; font-weight: 600; }
+    .badge {
+      font-size: 0.7rem; padding: 2px 8px; border-radius: 99px;
+      font-weight: 700; text-transform: uppercase;
+    }
+    .badge-host { background: rgba(240,165,0,0.2); color: var(--gold); border: 1px solid rgba(240,165,0,0.3); }
+    .badge-you  { background: rgba(0,212,255,0.2); color: var(--cyan); border: 1px solid rgba(0,212,255,0.3); }
+
+    /* ===== 게임 화면 ===== */
+    #screen-game {
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 16px;
+    }
+    .game-header {
+      width: 100%; max-width: 600px;
+      display: flex; align-items: center; justify-content: space-between;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--r); padding: 12px 18px;
+      margin-bottom: 16px;
+    }
+    .round-badge {
+      font-size: 0.85rem; font-weight: 700; color: var(--gold);
+      background: rgba(240,165,0,0.1); border: 1px solid rgba(240,165,0,0.25);
+      padding: 4px 14px; border-radius: 99px;
+    }
+    .turn-info { font-size: 0.9rem; color: var(--dim); text-align: center; }
+    .turn-name { color: var(--cyan); font-weight: 700; }
+
+    /* 주사위 영역 */
+    .dice-arena {
+      width: 100%; max-width: 600px;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--r); padding: 32px 20px;
+      display: flex; flex-direction: column; align-items: center;
+      margin-bottom: 16px; min-height: 240px; position: relative;
+      overflow: hidden;
+    }
+    .dice-arena::before {
+      content: ''; position: absolute; inset: 0;
+      background: radial-gradient(ellipse at center, rgba(240,165,0,0.05) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .dice-container {
+      display: flex; gap: 28px; justify-content: center;
+      align-items: center; perspective: 600px;
+      margin-bottom: 20px; flex-wrap: wrap;
+    }
+
+    /* 3D 주사위 */
+    .die-wrapper { perspective: 500px; }
+    .die {
+      width: 90px; height: 90px;
+      transform-style: preserve-3d;
+      transform: rotateX(0deg) rotateY(0deg);
+      transition: transform 1.6s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+      position: relative;
+    }
+    .die-face {
+      position: absolute; width: 90px; height: 90px;
+      background: linear-gradient(145deg, #1e1e50, #12123a);
+      border: 2px solid var(--gold);
+      border-radius: 12px;
+      display: grid; grid-template-columns: repeat(3, 1fr);
+      padding: 12px; box-shadow: inset 0 0 20px rgba(0,0,0,0.5);
+    }
+    .die-face.face-front  { transform: rotateY(0deg)    translateZ(45px); }
+    .die-face.face-back   { transform: rotateY(180deg)  translateZ(45px); }
+    .die-face.face-right  { transform: rotateY(90deg)   translateZ(45px); }
+    .die-face.face-left   { transform: rotateY(-90deg)  translateZ(45px); }
+    .die-face.face-top    { transform: rotateX(90deg)   translateZ(45px); }
+    .die-face.face-bottom { transform: rotateX(-90deg)  translateZ(45px); }
+    .pip {
+      width: 100%; aspect-ratio: 1;
+      background: var(--gold);
+      border-radius: 50%;
+      box-shadow: 0 0 6px rgba(240,165,0,0.8);
+    }
+    .pip.hidden { visibility: hidden; }
+    /* 빨간 1점 */
+    .die-face.face-front .pip:not(.hidden) { background: var(--red); box-shadow: 0 0 6px rgba(255,68,102,0.8); }
+
+    .roll-btn {
+      font-size: 1.2rem; padding: 16px 40px; width: auto;
+      background: linear-gradient(135deg, var(--gold), var(--pink));
+      color: #000; border: none; border-radius: 99px;
+      font-weight: 900; cursor: pointer; transition: all 0.2s;
+      box-shadow: 0 0 30px rgba(240,165,0,0.4);
+      animation: btnPulse 2s ease-in-out infinite;
+    }
+    .roll-btn:hover:not(:disabled) { transform: scale(1.06); box-shadow: 0 0 45px rgba(240,165,0,0.7); }
+    .roll-btn:disabled { animation: none; opacity: 0.35; cursor: not-allowed; }
+    @keyframes btnPulse {
+      0%,100% { box-shadow: 0 0 25px rgba(240,165,0,0.4); }
+      50%      { box-shadow: 0 0 45px rgba(233,30,140,0.7); }
+    }
+    .waiting-turn {
+      font-size: 0.9rem; color: var(--dim); text-align: center; padding: 8px 0;
+    }
+
+    /* 스코어보드 */
+    .scoreboard {
+      width: 100%; max-width: 600px;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--r); padding: 16px;
+    }
+    .scoreboard-title {
+      font-size: 0.8rem; color: var(--gold); text-transform: uppercase;
+      letter-spacing: 0.1em; font-weight: 700; margin-bottom: 12px;
+    }
+    .score-row {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 10px; border-radius: 8px;
+      margin-bottom: 6px; transition: background 0.2s;
+    }
+    .score-row.my-row { background: rgba(240,165,0,0.08); border: 1px solid rgba(240,165,0,0.15); }
+    .score-row.current-turn { background: rgba(0,212,255,0.08); border: 1px solid rgba(0,212,255,0.2); animation: turnGlow 1s ease-in-out infinite alternate; }
+    @keyframes turnGlow { from { border-color: rgba(0,212,255,0.2); } to { border-color: rgba(0,212,255,0.6); } }
+    .score-rank { font-size: 0.75rem; color: var(--dim); width: 20px; text-align: center; font-weight: 700; }
+    .score-avatar { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 900; flex-shrink: 0; }
+    .score-name { flex: 1; font-size: 0.9rem; font-weight: 600; }
+    .score-pts { font-size: 1rem; font-weight: 900; color: var(--gold); }
+    .score-dice-history { font-size: 0.7rem; color: var(--dim); }
+
+    /* ===== 결과 화면 ===== */
+    #screen-results { overflow-y: auto; }
+    .results-title {
+      font-size: 2rem; font-weight: 900; text-align: center; margin-bottom: 8px;
+      background: linear-gradient(135deg, var(--gold), var(--pink));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .podium {
+      display: flex; align-items: flex-end; justify-content: center;
+      gap: 8px; margin: 24px 0; width: 100%; max-width: 400px;
+    }
+    .podium-place {
+      display: flex; flex-direction: column; align-items: center;
+      flex: 1; max-width: 120px;
+    }
+    .podium-crown { font-size: 1.8rem; margin-bottom: 4px; }
+    .podium-name { font-size: 0.8rem; font-weight: 700; text-align: center; margin-bottom: 6px; word-break: break-all; }
+    .podium-score { font-size: 1rem; font-weight: 900; margin-bottom: 6px; }
+    .podium-bar {
+      width: 100%; border-radius: 8px 8px 0 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.5rem; font-weight: 900; padding: 10px;
+    }
+    .podium-1st .podium-bar { background: linear-gradient(180deg, #ffd700, #f0a500); height: 100px; color: #000; }
+    .podium-2nd .podium-bar { background: linear-gradient(180deg, #c0c0c0, #888888); height: 70px; color: #000; }
+    .podium-3rd .podium-bar { background: linear-gradient(180deg, #cd7f32, #8b4513); height: 50px; color: #fff; }
+
+    .rank-list { width: 100%; max-width: 400px; }
+    .rank-item {
+      display: flex; align-items: center; gap: 12px;
+      padding: 12px 16px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 10px;
+      margin-bottom: 8px;
+    }
+    .rank-item.rank-1 { border-color: var(--gold); background: rgba(240,165,0,0.08); }
+    .rank-item.rank-me { border-color: var(--cyan); background: rgba(0,212,255,0.06); }
+    .rank-num { font-size: 1.1rem; font-weight: 900; color: var(--dim); width: 28px; text-align: center; }
+    .rank-num-1 { color: var(--gold); }
+    .rank-info { flex: 1; }
+    .rank-name { font-weight: 700; margin-bottom: 2px; }
+    .rank-detail { font-size: 0.78rem; color: var(--dim); }
+    .rank-pts { font-size: 1.2rem; font-weight: 900; color: var(--gold); }
+
+    /* ===== 토스트 ===== */
+    #toast-container { position: fixed; top: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
+    .toast {
+      background: var(--card2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 18px;
+      font-size: 0.9rem; font-weight: 600;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+      animation: toastIn 0.3s ease, toastOut 0.3s ease 2.7s forwards;
+      max-width: 280px; word-break: break-word;
+    }
+    .toast.success { border-color: var(--green); color: var(--green); }
+    .toast.error   { border-color: var(--red);   color: var(--red);   }
+    .toast.info    { border-color: var(--cyan);  color: var(--cyan);  }
+    .toast.warn    { border-color: var(--gold);  color: var(--gold);  }
+    @keyframes toastIn  { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+    @keyframes toastOut { from { opacity: 1; } to { opacity: 0; } }
+
+    /* ===== 파티클 ===== */
+    #particle-container { position: fixed; inset: 0; pointer-events: none; z-index: 9000; }
+    .particle {
+      position: absolute; border-radius: 50%;
+      animation: particleFly var(--dur, 0.8s) ease-out forwards;
+    }
+    @keyframes particleFly {
+      0%   { opacity: 1; transform: translate(0,0) scale(1); }
+      100% { opacity: 0; transform: translate(var(--tx,0), var(--ty,-80px)) scale(0.2); }
+    }
+    .confetti-piece {
+      position: absolute; width: 10px; height: 10px;
+      animation: confettiFall var(--dur, 3s) var(--delay, 0s) ease-in forwards;
+    }
+    @keyframes confettiFall {
+      0%   { opacity: 1; transform: translate(0, -20px) rotate(0deg); }
+      100% { opacity: 0; transform: translate(var(--tx, 0), 100vh) rotate(var(--rot, 720deg)); }
+    }
+
+    /* ===== 롤 결과 팝업 ===== */
+    .roll-popup {
+      position: absolute; top: 12px; right: 16px;
+      background: var(--card2); border: 1px solid var(--gold);
+      border-radius: 10px; padding: 10px 16px;
+      font-size: 0.9rem; font-weight: 700;
+      animation: popIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+      box-shadow: 0 0 20px rgba(240,165,0,0.3);
+    }
+    .roll-popup .roll-name { color: var(--dim); font-size: 0.75rem; margin-bottom: 2px; }
+    .roll-popup .roll-total { color: var(--gold); font-size: 1.4rem; font-weight: 900; }
+    .roll-popup .roll-dice  { color: var(--dim); font-size: 0.75rem; }
+    @keyframes popIn { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: scale(1); } }
+
+    /* ===== 로딩 ===== */
+    .loading-dots::after {
+      content: ''; animation: dots 1.4s infinite;
+    }
+    @keyframes dots {
+      0%  { content: ''; }
+      33% { content: '.'; }
+      66% { content: '..'; }
+      99% { content: '...'; }
+    }
+
+    /* 반응형 */
+    @media (max-width: 480px) {
+      .die { width: 72px; height: 72px; }
+      .die-face { width: 72px; height: 72px; }
+      .die-face.face-front  { translateZ: 36px; transform: rotateY(0deg)    translateZ(36px); }
+      .die-face.face-back   { transform: rotateY(180deg)  translateZ(36px); }
+      .die-face.face-right  { transform: rotateY(90deg)   translateZ(36px); }
+      .die-face.face-left   { transform: rotateY(-90deg)  translateZ(36px); }
+      .die-face.face-top    { transform: rotateX(90deg)   translateZ(36px); }
+      .die-face.face-bottom { transform: rotateX(-90deg)  translateZ(36px); }
+    }
+  </style>
+</head>
+<body>
+
+<!-- 배경 별 -->
+<div id="stars"></div>
+<!-- 파티클 레이어 -->
+<div id="particle-container"></div>
+<!-- 토스트 -->
+<div id="toast-container"></div>
+
+<!-- ========== 화면 1: 랜딩 ========== -->
+<div id="screen-landing" class="screen active">
+  <div class="card">
+    <div class="game-title">🎲 주사위 게임</div>
+    <div class="subtitle">방을 만들거나 코드를 입력해 친구와 함께!</div>
+    <input type="text" id="input-name" placeholder="닉네임 입력 (최대 12자)" maxlength="12"
+           onkeydown="if(event.key==='Enter') showCreate()">
+    <div class="btn-row" style="margin-top:4px">
+      <button class="btn btn-gold" onclick="showCreate()">🏠 방 만들기</button>
+      <button class="btn btn-cyan" onclick="showJoin()">🚪 방 입장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 화면 2: 방 만들기 설정 ========== -->
+<div id="screen-create" class="screen">
+  <div class="card">
+    <div style="font-size:1.5rem;font-weight:900;margin-bottom:6px">⚙️ 게임 설정</div>
+    <div style="color:var(--dim);font-size:0.85rem;margin-bottom:24px">원하는 규칙으로 설정하세요</div>
+
+    <div class="setting-group">
+      <div class="setting-label">📍 라운드 수</div>
+      <div class="toggle-row" id="toggle-rounds">
+        <div class="toggle-btn active" data-val="1">1</div>
+        <div class="toggle-btn" data-val="3">3</div>
+        <div class="toggle-btn" data-val="5">5</div>
+        <div class="toggle-btn" data-val="10">10</div>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <div class="setting-label">🎲 주사위 수</div>
+      <div class="toggle-row" id="toggle-diceCount">
+        <div class="toggle-btn" data-val="1">1개</div>
+        <div class="toggle-btn active" data-val="2">2개</div>
+        <div class="toggle-btn" data-val="3">3개</div>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <div class="setting-label">🔢 주사위 면 수</div>
+      <div class="toggle-row" id="toggle-diceSides">
+        <div class="toggle-btn active" data-val="6">D6</div>
+        <div class="toggle-btn" data-val="8">D8</div>
+        <div class="toggle-btn" data-val="10">D10</div>
+        <div class="toggle-btn" data-val="12">D12</div>
+      </div>
+    </div>
+
+    <button class="btn btn-gold" onclick="createRoom()">🎮 방 만들기</button>
+    <button class="btn btn-ghost" onclick="showLanding()">← 뒤로</button>
+  </div>
+</div>
+
+<!-- ========== 화면 3: 방 입장 ========== -->
+<div id="screen-join" class="screen">
+  <div class="card">
+    <div style="font-size:1.5rem;font-weight:900;margin-bottom:6px">🚪 방 입장</div>
+    <div style="color:var(--dim);font-size:0.85rem;margin-bottom:24px">방장에게 받은 4자리 코드를 입력하세요</div>
+    <input type="text" id="input-code" class="code-input" placeholder="ABCD"
+           maxlength="4" oninput="this.value=this.value.toUpperCase()"
+           onkeydown="if(event.key==='Enter') joinRoom()">
+    <button class="btn btn-cyan" onclick="joinRoom()">🚀 입장하기</button>
+    <button class="btn btn-ghost" onclick="showLanding()">← 뒤로</button>
+  </div>
+</div>
+
+<!-- ========== 화면 4: 로비 ========== -->
+<div id="screen-lobby" class="screen">
+  <div class="card" style="max-width:520px">
+    <div class="room-code-display" onclick="copyRoomCode()" title="클릭하여 복사">
+      <div class="room-code-label">📋 방 코드 (클릭하여 복사)</div>
+      <div class="room-code-value" id="lobby-code">----</div>
+      <div class="room-code-hint">친구에게 이 코드를 알려주세요</div>
+    </div>
+
+    <div style="font-size:0.85rem;color:var(--dim);margin-bottom:10px;font-weight:700;">
+      👥 참가자 <span id="player-count" style="color:var(--cyan)">0</span>명
+    </div>
+    <ul class="player-list" id="lobby-player-list"></ul>
+
+    <div id="lobby-settings" style="font-size:0.8rem;color:var(--dim);margin-bottom:20px;background:var(--bg2);padding:10px 14px;border-radius:8px;"></div>
+
+    <div id="lobby-start-btn">
+      <button class="btn btn-gold" id="btn-start" onclick="startGame()" disabled>
+        ⚡ 게임 시작! <span style="font-size:0.75rem;opacity:0.7">(최소 2명 필요)</span>
+      </button>
+    </div>
+    <div id="lobby-wait-msg" style="display:none;text-align:center;color:var(--dim);padding:14px;font-size:0.9rem;" class="loading-dots">
+      호스트가 게임을 시작하길 기다리는 중
+    </div>
+    <button class="btn btn-ghost" onclick="leaveRoom()" style="margin-top:8px">← 방 나가기</button>
+  </div>
+</div>
+
+<!-- ========== 화면 5: 게임 ========== -->
+<div id="screen-game" class="screen">
+  <div class="game-header">
+    <span class="round-badge" id="round-badge">라운드 1/3</span>
+    <span class="turn-info" id="turn-info">대기 중</span>
+    <span style="font-size:0.8rem;color:var(--dim)" id="game-player-count"></span>
+  </div>
+
+  <div class="dice-arena" id="dice-arena">
+    <div class="dice-container" id="dice-container"></div>
+    <button class="roll-btn" id="roll-btn" onclick="rollDice()" disabled>🎲 주사위 굴리기!</button>
+    <div class="waiting-turn" id="waiting-turn" style="display:none"></div>
+  </div>
+
+  <div class="scoreboard">
+    <div class="scoreboard-title">📊 점수판</div>
+    <div id="score-list"></div>
+  </div>
+</div>
+
+<!-- ========== 화면 6: 결과 ========== -->
+<div id="screen-results" class="screen">
+  <div style="width:100%;max-width:480px;display:flex;flex-direction:column;align-items:center;padding-bottom:30px">
+    <div class="results-title" id="results-title">🏆 결과 발표!</div>
+    <div id="winner-msg" style="color:var(--gold);font-weight:700;margin-bottom:16px;text-align:center;font-size:1.1rem"></div>
+    <div class="podium" id="podium"></div>
+    <div class="rank-list" id="rank-list"></div>
+    <div style="width:100%;margin-top:24px;display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-gold" id="btn-restart" onclick="restartGame()" style="display:none">🔄 다시 하기</button>
+      <button class="btn btn-ghost" onclick="leaveRoom()">← 방 나가기</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===================================================
+   상태 관리
+=================================================== */
+let socket = null;
+let myId = null;
+let myName = '';
+let currentRoom = null;
+let isHost = false;
+let settings = { rounds: 1, diceCount: 2, diceSides: 6 };
+let diceRotations = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
+
+const SERVER_URL = window.location.origin;
+
+/* ===================================================
+   소켓 초기화
+=================================================== */
+function initSocket() {
+  if (socket) socket.disconnect();
+  socket = io(SERVER_URL, { transports: ['websocket', 'polling'] });
+  myId = null;
+
+  socket.on('connect', () => { myId = socket.id; });
+
+  socket.on('room_created', ({ roomCode, room }) => {
+    currentRoom = room;
+    isHost = true;
+    showLobby(room);
+  });
+
+  socket.on('room_joined', ({ roomCode, room }) => {
+    currentRoom = room;
+    isHost = (room.hostId === myId);
+    showLobby(room);
+  });
+
+  socket.on('player_joined', ({ player, room }) => {
+    currentRoom = room;
+    updateLobby(room);
+    showToast(`✨ ${player.name}님이 입장했어요!`, 'info');
+    burstParticles(window.innerWidth / 2, window.innerHeight / 2, 12, '#00d4ff');
+  });
+
+  socket.on('player_left', ({ playerName, room }) => {
+    currentRoom = room;
+    if (document.getElementById('screen-lobby').classList.contains('active')) updateLobby(room);
+    if (document.getElementById('screen-game').classList.contains('active')) updateScoreboard(room);
+    showToast(`👋 ${playerName}님이 퇴장했어요`, 'warn');
+  });
+
+  socket.on('game_started', ({ room, currentPlayer }) => {
+    currentRoom = room;
+    showGame(room, currentPlayer);
+    showToast('🎲 게임 시작!', 'success');
+  });
+
+  socket.on('dice_rolled', ({ rollResult, room }) => {
+    currentRoom = room;
+    handleDiceRolled(rollResult, room);
+  });
+
+  socket.on('next_turn', ({ currentPlayer, room }) => {
+    currentRoom = room;
+    updateTurnUI(room, currentPlayer);
+  });
+
+  socket.on('round_end', ({ roundResult, nextRound, room, currentPlayer }) => {
+    currentRoom = room;
+    showToast(`🏁 ${roundResult.round}라운드 종료! 다음 라운드 시작`, 'info');
+    setTimeout(() => {
+      updateTurnUI(room, currentPlayer);
+      document.getElementById('round-badge').textContent = `라운드 ${room.currentRound}/${room.settings.rounds}`;
+    }, 400);
+  });
+
+  socket.on('game_over', ({ finalRanking, allRoundResults, room }) => {
+    currentRoom = room;
+    showResults(finalRanking);
+  });
+
+  socket.on('game_restarted', ({ room }) => {
+    currentRoom = room;
+    isHost = (room.hostId === myId);
+    showLobby(room);
+    showToast('🔄 로비로 돌아왔어요!', 'info');
+  });
+
+  socket.on('player_skipped', ({ player, room }) => {
+    showToast(`⏭ ${player.name}님 연결 끊김 - 스킵`, 'warn');
+  });
+
+  socket.on('error', ({ message }) => {
+    showToast(`❌ ${message}`, 'error');
+  });
+
+  socket.on('disconnect', () => {
+    showToast('⚠️ 서버 연결이 끊어졌어요', 'error');
+  });
+}
+
+/* ===================================================
+   화면 전환
+=================================================== */
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+function showLanding() { showScreen('screen-landing'); }
+
+function showCreate() {
+  const name = document.getElementById('input-name').value.trim();
+  if (!name) { showToast('닉네임을 입력해주세요!', 'error'); document.getElementById('input-name').focus(); return; }
+  myName = name;
+  showScreen('screen-create');
+}
+
+function showJoin() {
+  const name = document.getElementById('input-name').value.trim();
+  if (!name) { showToast('닉네임을 입력해주세요!', 'error'); document.getElementById('input-name').focus(); return; }
+  myName = name;
+  showScreen('screen-join');
+}
+
+function showLobby(room) {
+  showScreen('screen-lobby');
+  updateLobby(room);
+}
+
+function showGame(room, currentPlayer) {
+  showScreen('screen-game');
+  buildDiceUI(room.settings.diceCount, room.settings.diceSides);
+  updateTurnUI(room, currentPlayer);
+  updateScoreboard(room);
+  document.getElementById('game-player-count').textContent = `${room.players.length}명`;
+  document.getElementById('round-badge').textContent = `라운드 1/${room.settings.rounds}`;
+}
+
+/* ===================================================
+   소켓 액션
+=================================================== */
+function createRoom() {
+  if (!socket) initSocket();
+  socket.emit('create_room', { name: myName, settings });
+}
+
+function joinRoom() {
+  const code = document.getElementById('input-code').value.trim().toUpperCase();
+  if (code.length < 4) { showToast('4자리 코드를 입력해주세요!', 'error'); return; }
+  if (!socket) initSocket();
+  socket.emit('join_room', { name: myName, roomCode: code });
+}
+
+function startGame() {
+  socket.emit('start_game');
+}
+
+function rollDice() {
+  const btn = document.getElementById('roll-btn');
+  btn.disabled = true;
+  socket.emit('roll_dice');
+}
+
+function restartGame() {
+  socket.emit('restart_game');
+}
+
+function leaveRoom() {
+  if (socket) { socket.disconnect(); socket = null; }
+  currentRoom = null; isHost = false;
+  showLanding();
+}
+
+function copyRoomCode() {
+  const code = document.getElementById('lobby-code').textContent;
+  navigator.clipboard.writeText(code).then(() => {
+    showToast('📋 방 코드가 복사됐어요!', 'success');
+  }).catch(() => {
+    showToast(`방 코드: ${code}`, 'info');
+  });
+}
+
+/* ===================================================
+   로비 UI 업데이트
+=================================================== */
+const PLAYER_COLORS = ['#f0a500','#e91e8c','#00d4ff','#00ff88','#ff4466','#aa88ff','#ff8800','#44ffdd','#ff66aa','#88ff44'];
+
+function getPlayerColor(idx) { return PLAYER_COLORS[idx % PLAYER_COLORS.length]; }
+
+function updateLobby(room) {
+  document.getElementById('lobby-code').textContent = room.code;
+  document.getElementById('player-count').textContent = room.players.length;
+
+  const list = document.getElementById('lobby-player-list');
+  list.innerHTML = room.players.map((p, i) => `
+    <li class="player-item">
+      <div class="player-avatar" style="background:${getPlayerColor(i)}22;border:2px solid ${getPlayerColor(i)};color:${getPlayerColor(i)}">
+        ${p.name.charAt(0).toUpperCase()}
+      </div>
+      <span class="player-name-text">${p.name}</span>
+      ${p.id === room.hostId ? '<span class="badge badge-host">호스트</span>' : ''}
+      ${p.id === myId ? '<span class="badge badge-you">나</span>' : ''}
+    </li>
+  `).join('');
+
+  // 설정 요약
+  const s = room.settings;
+  document.getElementById('lobby-settings').innerHTML =
+    `🎮 ${s.rounds}라운드 &nbsp;|&nbsp; 🎲 주사위 ${s.diceCount}개 D${s.diceSides}`;
+
+  // 호스트 여부에 따른 버튼 표시
+  const amHost = (room.hostId === myId);
+  document.getElementById('lobby-start-btn').style.display = amHost ? 'block' : 'none';
+  document.getElementById('lobby-wait-msg').style.display = amHost ? 'none' : 'block';
+
+  if (amHost) {
+    const btn = document.getElementById('btn-start');
+    btn.disabled = room.players.length < 2;
+    if (room.players.length >= 2) {
+      btn.innerHTML = `⚡ 게임 시작! (${room.players.length}명)`;
+    }
+  }
+}
+
+/* ===================================================
+   주사위 UI 빌드
+=================================================== */
+const DIE_FACE_PIPS = {
+  1: [0,0,0, 0,1,0, 0,0,0],
+  2: [1,0,0, 0,0,0, 0,0,1],
+  3: [1,0,0, 0,1,0, 0,0,1],
+  4: [1,0,1, 0,0,0, 1,0,1],
+  5: [1,0,1, 0,1,0, 1,0,1],
+  6: [1,0,1, 1,0,1, 1,0,1]
+};
+
+function buildFaceHTML(value, isD6) {
+  if (isD6 && value >= 1 && value <= 6) {
+    const pips = DIE_FACE_PIPS[value];
+    return pips.map(show => `<div class="pip${show ? '' : ' hidden'}"></div>`).join('');
+  } else {
+    // D8+ : 숫자로 표시
+    return `<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;font-size:1.8rem;font-weight:900;color:var(--gold);text-shadow:0 0 10px rgba(240,165,0,0.8)">${value}</div>`;
+  }
+}
+
+function buildDieHTML(dieIndex, isD6) {
+  const faces = [
+    { cls: 'face-front',  val: 1 },
+    { cls: 'face-back',   val: 6 },
+    { cls: 'face-right',  val: 2 },
+    { cls: 'face-left',   val: 5 },
+    { cls: 'face-top',    val: 3 },
+    { cls: 'face-bottom', val: 4 }
+  ];
+  const facesHTML = faces.map(f =>
+    `<div class="die-face ${f.cls}">${buildFaceHTML(f.val, isD6)}</div>`
+  ).join('');
+  return `
+    <div class="die-wrapper">
+      <div class="die" id="die-${dieIndex}">${facesHTML}</div>
+    </div>
+  `;
+}
+
+function buildDiceUI(count, sides) {
+  const isD6 = (sides === 6);
+  const container = document.getElementById('dice-container');
+  container.innerHTML = '';
+  for (let i = 0; i < count; i++) {
+    container.innerHTML += buildDieHTML(i, isD6);
+    diceRotations[i] = { x: 0, y: 0 };
+  }
+}
+
+/* ===================================================
+   주사위 굴리기 애니메이션
+=================================================== */
+// D6 면별 최종 회전값
+const D6_ROTATIONS = {
+  1: { x: 0,   y: 0   },
+  2: { x: 0,   y: -90 },
+  3: { x: -90, y: 0   },
+  4: { x: 90,  y: 0   },
+  5: { x: 0,   y: 90  },
+  6: { x: 0,   y: 180 }
+};
+
+function animateDie(dieIndex, value, sides) {
+  const die = document.getElementById(`die-${dieIndex}`);
+  if (!die) return;
+
+  const spins = 4 + Math.floor(Math.random() * 3);
+
+  if (sides === 6) {
+    const target = D6_ROTATIONS[value];
+    const cur = diceRotations[dieIndex];
+    const newX = cur.x + spins * 360 + target.x;
+    const newY = cur.y + spins * 360 + target.y;
+    diceRotations[dieIndex] = { x: newX, y: newY };
+    die.style.transition = `transform ${1.2 + dieIndex * 0.15}s cubic-bezier(0.25, 0.46, 0.45, 0.94)`;
+    die.style.transform = `rotateX(${newX}deg) rotateY(${newY}deg)`;
+  } else {
+    // Non-d6: 빠른 회전 + 결과 면 표시
+    const newX = (diceRotations[dieIndex].x || 0) + spins * 360;
+    const newY = (diceRotations[dieIndex].y || 0) + spins * 360;
+    diceRotations[dieIndex] = { x: newX, y: newY };
+    die.style.transition = `transform ${1.2 + dieIndex * 0.15}s cubic-bezier(0.25, 0.46, 0.45, 0.94)`;
+    die.style.transform = `rotateX(${newX}deg) rotateY(${newY}deg)`;
+    // 회전 후 앞면에 결과 표시
+    setTimeout(() => {
+      const frontFace = die.querySelector('.face-front');
+      if (frontFace) {
+        frontFace.innerHTML = `<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;font-size:1.8rem;font-weight:900;color:var(--gold);text-shadow:0 0 10px rgba(240,165,0,0.8)">${value}</div>`;
+      }
+    }, 1200 + dieIndex * 150);
+  }
+}
+
+/* ===================================================
+   주사위 굴린 결과 처리
+=================================================== */
+function handleDiceRolled(rollResult, room) {
+  const { playerName, dice, total, playerId } = rollResult;
+  const isMe = (playerId === myId);
+
+  // 각 주사위 애니메이션
+  dice.forEach((val, i) => {
+    setTimeout(() => {
+      animateDie(i, val, room.settings.diceSides);
+    }, i * 80);
+  });
+
+  // 파티클 효과
+  const diceArena = document.getElementById('dice-arena');
+  const rect = diceArena.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  burstParticles(cx, cy, 18, isMe ? '#f0a500' : '#e91e8c');
+
+  // 결과 팝업
+  setTimeout(() => {
+    showRollPopup(playerName, dice, total, isMe);
+    updateScoreboard(room);
+  }, 1000);
+
+  // 메시지
+  const diceStr = dice.join(' + ');
+  showToast(`🎲 ${playerName}: ${diceStr} = ${total}`, isMe ? 'success' : 'info');
+}
+
+function showRollPopup(name, dice, total, isMe) {
+  // 기존 팝업 제거
+  const old = document.querySelector('.roll-popup');
+  if (old) old.remove();
+
+  const arena = document.getElementById('dice-arena');
+  const popup = document.createElement('div');
+  popup.className = 'roll-popup';
+  popup.innerHTML = `
+    <div class="roll-name">${name}${isMe ? ' (나)' : ''}</div>
+    <div class="roll-total" style="color:${isMe ? 'var(--gold)' : 'var(--pink)'}">${total}점</div>
+    <div class="roll-dice">${dice.join(' + ')}</div>
+  `;
+  arena.appendChild(popup);
+  setTimeout(() => { popup.style.transition = 'opacity 0.5s'; popup.style.opacity = '0'; setTimeout(() => popup.remove(), 500); }, 2500);
+}
+
+/* ===================================================
+   차례 UI 업데이트
+=================================================== */
+function updateTurnUI(room, currentPlayer) {
+  document.getElementById('round-badge').textContent = `라운드 ${room.currentRound}/${room.settings.rounds}`;
+
+  const isMyTurn = (currentPlayer && currentPlayer.id === myId);
+  const rollBtn = document.getElementById('roll-btn');
+  const waitMsg = document.getElementById('waiting-turn');
+
+  if (isMyTurn) {
+    rollBtn.style.display = 'block';
+    rollBtn.disabled = false;
+    waitMsg.style.display = 'none';
+    document.getElementById('turn-info').innerHTML = `<span class="turn-name">🎯 내 차례!</span>`;
+    burstParticles(window.innerWidth/2, window.innerHeight/2, 8, '#f0a500');
+  } else if (currentPlayer) {
+    rollBtn.style.display = 'none';
+    waitMsg.style.display = 'block';
+    waitMsg.textContent = `⏳ ${currentPlayer.name}님 차례`;
+    document.getElementById('turn-info').innerHTML = `<span class="turn-name">${currentPlayer.name}</span>님 차례`;
+  }
+
+  updateScoreboard(room);
+}
+
+/* ===================================================
+   스코어보드 업데이트
+=================================================== */
+function updateScoreboard(room) {
+  const currentPlayer = room.players[room.currentPlayerIndex];
+  const sorted = [...room.players].sort((a, b) => b.totalScore - a.totalScore);
+
+  document.getElementById('score-list').innerHTML = sorted.map((p, rank) => {
+    const idx = room.players.indexOf(p);
+    const color = getPlayerColor(idx < 0 ? 0 : idx);
+    const isMe = (p.id === myId);
+    const isCurrent = currentPlayer && (p.id === currentPlayer.id);
+    const lastRoll = p.rolls[p.rolls.length - 1];
+
+    return `
+      <div class="score-row${isMe ? ' my-row' : ''}${isCurrent ? ' current-turn' : ''}">
+        <span class="score-rank" style="color:${rank===0?'var(--gold)':rank===1?'#c0c0c0':rank===2?'#cd7f32':'var(--dim)'}">
+          ${rank===0?'🥇':rank===1?'🥈':rank===2?'🥉':`${rank+1}`}
+        </span>
+        <div class="score-avatar" style="background:${color}22;border:1.5px solid ${color};color:${color}">
+          ${p.name.charAt(0).toUpperCase()}
+        </div>
+        <span class="score-name">${p.name}${isMe ? ' <span style="color:var(--cyan);font-size:0.7rem">(나)</span>' : ''}</span>
+        ${lastRoll ? `<span class="score-dice-history">${lastRoll.dice.join('+')}</span>` : ''}
+        <span class="score-pts">${p.totalScore}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+/* ===================================================
+   결과 화면
+=================================================== */
+function showResults(ranking) {
+  showScreen('screen-results');
+  launchConfetti();
+
+  const myRank = ranking.find(r => r.id === myId);
+  const winner = ranking[0];
+
+  document.getElementById('winner-msg').textContent =
+    `🎉 ${winner.name}님이 ${winner.totalScore}점으로 우승! ${winner.id === myId ? '🏆 바로 나!' : ''}`;
+
+  // 시상대 (1~3위)
+  const podiumEl = document.getElementById('podium');
+  const top3 = [ranking[1], ranking[0], ranking[2]].filter(Boolean);
+  const podiumClasses = ['podium-2nd', 'podium-1st', 'podium-3rd'];
+  const crowns = ['🥈', '🥇', '🥉'];
+
+  podiumEl.innerHTML = top3.map((p, i) => p ? `
+    <div class="podium-place ${podiumClasses[i]}">
+      <div class="podium-crown">${crowns[i]}</div>
+      <div class="podium-name">${p.name}</div>
+      <div class="podium-score">${p.totalScore}점</div>
+      <div class="podium-bar">${['2','1','3'][i]}</div>
+    </div>
+  ` : '').join('');
+
+  // 전체 순위
+  document.getElementById('rank-list').innerHTML = ranking.map((r, i) => {
+    const isMe = (r.id === myId);
+    const rollHistory = r.rolls.map(roll => `${roll.round}R:${roll.total}`).join(' ');
+    return `
+      <div class="rank-item${i===0?' rank-1':''}${isMe?' rank-me':''}">
+        <span class="rank-num${i===0?' rank-num-1':''}">${i===0?'🏆':i+1}</span>
+        <div class="rank-info">
+          <div class="rank-name">${r.name}${isMe ? ' <span style="color:var(--cyan);font-size:0.75rem">(나)</span>' : ''}</div>
+          <div class="rank-detail">${rollHistory}</div>
+        </div>
+        <span class="rank-pts">${r.totalScore}점</span>
+      </div>
+    `;
+  }).join('');
+
+  // 호스트만 다시하기 버튼 표시
+  const btnRestart = document.getElementById('btn-restart');
+  btnRestart.style.display = isHost ? 'block' : 'none';
+}
+
+/* ===================================================
+   설정 토글 버튼
+=================================================== */
+function setupToggles() {
+  const groups = [
+    { id: 'toggle-rounds',    key: 'rounds' },
+    { id: 'toggle-diceCount', key: 'diceCount' },
+    { id: 'toggle-diceSides', key: 'diceSides' }
+  ];
+  groups.forEach(({ id, key }) => {
+    document.getElementById(id).querySelectorAll('.toggle-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById(id).querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        settings[key] = parseInt(btn.dataset.val);
+      });
+    });
+  });
+}
+
+/* ===================================================
+   이펙트: 토스트
+=================================================== */
+function showToast(msg, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.textContent = msg;
+  container.appendChild(toast);
+  setTimeout(() => toast.remove(), 3100);
+}
+
+/* ===================================================
+   이펙트: 파티클 버스트
+=================================================== */
+function burstParticles(cx, cy, count, color) {
+  const container = document.getElementById('particle-container');
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement('div');
+    p.className = 'particle';
+    const angle = (Math.PI * 2 / count) * i + Math.random() * 0.5;
+    const dist = 40 + Math.random() * 80;
+    const tx = Math.cos(angle) * dist;
+    const ty = Math.sin(angle) * dist - 40;
+    const size = 6 + Math.random() * 8;
+    p.style.cssText = `
+      width:${size}px; height:${size}px;
+      background:${color};
+      box-shadow: 0 0 6px ${color};
+      left:${cx - size/2}px; top:${cy - size/2}px;
+      --tx:${tx}px; --ty:${ty}px;
+      --dur:${0.5 + Math.random() * 0.5}s;
+    `;
+    container.appendChild(p);
+    setTimeout(() => p.remove(), 1100);
+  }
+}
+
+/* ===================================================
+   이펙트: 컨페티
+=================================================== */
+function launchConfetti() {
+  const container = document.getElementById('particle-container');
+  const colors = ['#f0a500','#e91e8c','#00d4ff','#00ff88','#ff4466','#aa88ff'];
+  for (let i = 0; i < 80; i++) {
+    const el = document.createElement('div');
+    el.className = 'confetti-piece';
+    const color = colors[Math.floor(Math.random() * colors.length)];
+    const left = Math.random() * 100;
+    const tx = (Math.random() - 0.5) * 200;
+    const rot = Math.random() * 1080;
+    const dur = 2.5 + Math.random() * 2;
+    const delay = Math.random() * 0.8;
+    const size = 6 + Math.random() * 10;
+    el.style.cssText = `
+      left:${left}vw; top:0;
+      width:${size}px; height:${size}px;
+      background:${color};
+      border-radius:${Math.random() > 0.5 ? '50%' : '2px'};
+      --tx:${tx}px; --rot:${rot}deg; --dur:${dur}s; --delay:${delay}s;
+    `;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), (dur + delay) * 1000 + 200);
+  }
+}
+
+/* ===================================================
+   배경 별 생성
+=================================================== */
+function createStars() {
+  const container = document.getElementById('stars');
+  for (let i = 0; i < 80; i++) {
+    const star = document.createElement('div');
+    star.className = 'star';
+    const size = Math.random() * 2.5 + 0.5;
+    star.style.cssText = `
+      width:${size}px; height:${size}px;
+      left:${Math.random() * 100}%;
+      top:${Math.random() * 100}%;
+      --d:${2 + Math.random() * 4}s;
+      --delay:${-Math.random() * 4}s;
+    `;
+    container.appendChild(star);
+  }
+}
+
+/* ===================================================
+   초기화
+=================================================== */
+createStars();
+setupToggles();
+initSocket();
+</script>
+</body>
+</html>
