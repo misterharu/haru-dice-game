@@ -426,9 +426,10 @@
     <div class="game-title">🎲 주사위 게임</div>
     <div class="subtitle">방을 만들거나 코드를 입력해 친구와 함께!</div>
     <input type="text" id="input-name" placeholder="닉네임 입력 (최대 12자)" maxlength="12"
-           onkeydown="if(event.key==='Enter') showCreate()">
-    <div class="btn-row" style="margin-top:4px">
-      <button class="btn btn-gold" onclick="showCreate()">🏠 방 만들기</button>
+           onkeydown="if(event.key==='Enter') showSoloCreate()">
+    <button class="btn btn-gold" style="margin-top:4px" onclick="showSoloCreate()">🎯 혼자 하기</button>
+    <div class="btn-row">
+      <button class="btn btn-pink" onclick="showCreate()">🏠 방 만들기</button>
       <button class="btn btn-cyan" onclick="showJoin()">🚪 방 입장</button>
     </div>
   </div>
@@ -469,7 +470,7 @@
       </div>
     </div>
 
-    <button class="btn btn-gold" onclick="createRoom()">🎮 방 만들기</button>
+    <button class="btn btn-gold" id="btn-create-room" onclick="createRoom()">🎮 방 만들기</button>
     <button class="btn btn-ghost" onclick="showLanding()">← 뒤로</button>
   </div>
 </div>
@@ -505,7 +506,7 @@
 
     <div id="lobby-start-btn">
       <button class="btn btn-gold" id="btn-start" onclick="startGame()" disabled>
-        ⚡ 게임 시작! <span style="font-size:0.75rem;opacity:0.7">(최소 2명 필요)</span>
+        ⚡ 게임 시작! <span id="btn-start-hint" style="font-size:0.75rem;opacity:0.7">(최소 2명 필요)</span>
       </button>
     </div>
     <div id="lobby-wait-msg" style="display:none;text-align:center;color:var(--dim);padding:14px;font-size:0.9rem;" class="loading-dots">
@@ -560,6 +561,10 @@ let currentRoom = null;
 let isHost = false;
 let settings = { rounds: 1, diceCount: 2, diceSides: 6 };
 let diceRotations = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
+
+// ===== 솔로 모드 =====
+let isSolo = false;
+let soloGame = null;
 
 const SERVER_URL = window.location.origin;
 
@@ -658,10 +663,21 @@ function showScreen(id) {
 }
 function showLanding() { showScreen('screen-landing'); }
 
+function showSoloCreate() {
+  const name = document.getElementById('input-name').value.trim();
+  if (!name) { showToast('닉네임을 입력해주세요!', 'error'); document.getElementById('input-name').focus(); return; }
+  myName = name;
+  isSolo = true;
+  document.getElementById('btn-create-room').innerHTML = '🎯 게임 시작!';
+  showScreen('screen-create');
+}
+
 function showCreate() {
   const name = document.getElementById('input-name').value.trim();
   if (!name) { showToast('닉네임을 입력해주세요!', 'error'); document.getElementById('input-name').focus(); return; }
   myName = name;
+  isSolo = false;
+  document.getElementById('btn-create-room').innerHTML = '🎮 방 만들기';
   showScreen('screen-create');
 }
 
@@ -690,6 +706,7 @@ function showGame(room, currentPlayer) {
    소켓 액션
 =================================================== */
 function createRoom() {
+  if (isSolo) { startSoloGame(); return; }
   if (!socket) initSocket();
   socket.emit('create_room', { name: myName, settings });
 }
@@ -708,14 +725,20 @@ function startGame() {
 function rollDice() {
   const btn = document.getElementById('roll-btn');
   btn.disabled = true;
+  if (isSolo) { rollDiceSolo(); return; }
   socket.emit('roll_dice');
 }
 
 function restartGame() {
+  if (isSolo) { startSoloGame(); return; }
   socket.emit('restart_game');
 }
 
 function leaveRoom() {
+  if (isSolo) {
+    isSolo = false; soloGame = null; myId = null;
+    showLanding(); return;
+  }
   if (socket) { socket.disconnect(); socket = null; }
   currentRoom = null; isHost = false;
   showLanding();
@@ -765,8 +788,11 @@ function updateLobby(room) {
 
   if (amHost) {
     const btn = document.getElementById('btn-start');
-    btn.disabled = room.players.length < 2;
-    if (room.players.length >= 2) {
+    const minPlayers = isSolo ? 1 : 2;
+    btn.disabled = room.players.length < minPlayers;
+    const hint = document.getElementById('btn-start-hint');
+    if (hint) hint.textContent = isSolo ? '' : '(최소 2명 필요)';
+    if (room.players.length >= minPlayers) {
       btn.innerHTML = `⚡ 게임 시작! (${room.players.length}명)`;
     }
   }
@@ -1019,6 +1045,113 @@ function showResults(ranking) {
   // 호스트만 다시하기 버튼 표시
   const btnRestart = document.getElementById('btn-restart');
   btnRestart.style.display = isHost ? 'block' : 'none';
+}
+
+/* ===================================================
+   솔로 모드
+=================================================== */
+function buildSoloRoom() {
+  return {
+    code: 'SOLO',
+    hostId: 'solo',
+    players: [{
+      id: 'solo',
+      name: myName,
+      score: soloGame.totalScore,
+      totalScore: soloGame.totalScore,
+      rolls: [...soloGame.rolls],
+      isHost: true,
+      connected: true
+    }],
+    settings: { ...soloGame.settings },
+    currentRound: soloGame.currentRound,
+    currentPlayerIndex: 0,
+    state: 'playing'
+  };
+}
+
+function startSoloGame() {
+  soloGame = {
+    settings: { ...settings },
+    currentRound: 1,
+    rolls: [],
+    totalScore: 0
+  };
+  myId = 'solo';
+  isHost = true;
+  const room = buildSoloRoom();
+  showGame(room, { id: 'solo', name: myName });
+  showToast('🎯 솔로 게임 시작!', 'success');
+}
+
+function rollDiceSolo() {
+  const { diceCount, diceSides } = soloGame.settings;
+  const dice = [];
+  let total = 0;
+  for (let i = 0; i < diceCount; i++) {
+    const val = Math.floor(Math.random() * diceSides) + 1;
+    dice.push(val);
+    total += val;
+  }
+
+  soloGame.rolls.push({ round: soloGame.currentRound, dice, total });
+  soloGame.totalScore += total;
+
+  dice.forEach((val, i) => setTimeout(() => animateDie(i, val, diceSides), i * 80));
+
+  const arena = document.getElementById('dice-arena');
+  const rect = arena.getBoundingClientRect();
+  burstParticles(rect.left + rect.width / 2, rect.top + rect.height / 2, 18, '#f0a500');
+
+  showToast(`🎲 ${dice.join(' + ')} = ${total}점`, 'success');
+
+  setTimeout(() => {
+    showRollPopup(myName, dice, total, true);
+    updateScoreboard(buildSoloRoom());
+
+    setTimeout(() => {
+      if (soloGame.currentRound >= soloGame.settings.rounds) {
+        showSoloResults();
+      } else {
+        soloGame.currentRound++;
+        document.getElementById('round-badge').textContent =
+          `라운드 ${soloGame.currentRound}/${soloGame.settings.rounds}`;
+        showToast(`🏁 ${soloGame.currentRound - 1}라운드 완료! 다음 라운드`, 'info');
+        updateScoreboard(buildSoloRoom());
+        setTimeout(() => { document.getElementById('roll-btn').disabled = false; }, 300);
+      }
+    }, 1500);
+  }, 1000);
+}
+
+function showSoloResults() {
+  showScreen('screen-results');
+  launchConfetti();
+
+  const avgScore = Math.round(soloGame.totalScore / soloGame.settings.rounds);
+  document.getElementById('results-title').textContent = '🎯 게임 종료!';
+  document.getElementById('winner-msg').textContent =
+    `총 ${soloGame.totalScore}점 달성! (라운드 평균 ${avgScore}점)`;
+
+  document.getElementById('podium').innerHTML = `
+    <div style="text-align:center;padding:24px 0">
+      <div style="font-size:4rem;font-weight:900;color:var(--gold);text-shadow:0 0 30px rgba(240,165,0,0.6)">${soloGame.totalScore}</div>
+      <div style="color:var(--dim);font-size:1rem;margin-top:4px">총점</div>
+    </div>
+  `;
+
+  document.getElementById('rank-list').innerHTML = soloGame.rolls.map(r => `
+    <div class="rank-item">
+      <span class="rank-num" style="font-size:0.85rem">${r.round}R</span>
+      <div class="rank-info">
+        <div class="rank-name">${r.dice.join(' + ')}</div>
+        <div class="rank-detail">주사위 ${r.dice.length}개 · D${soloGame.settings.diceSides}</div>
+      </div>
+      <span class="rank-pts">${r.total}점</span>
+    </div>
+  `).join('');
+
+  document.getElementById('btn-restart').style.display = 'block';
 }
 
 /* ===================================================
